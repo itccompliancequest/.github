@@ -1,0 +1,101 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ${DEPLOYMENT}
+  namespace: ${NAMESPACE}
+  labels:
+    app: ${APP_LABEL}
+
+spec:
+  replicas: ${REPLICAS}
+  revisionHistoryLimit: 2
+
+  selector:
+    matchLabels:
+      app: ${APP_LABEL}
+
+  template:
+    metadata:
+      labels:
+        app: ${APP_LABEL}
+
+    spec:
+      serviceAccountName: licence-scan-api
+      terminationGracePeriodSeconds: 30
+
+      tolerations:
+        - key: "spot"
+          operator: "Equal"
+          value: "true"
+          effect: "NoSchedule"
+        - key: "workload"
+          operator: "Equal"
+          value: "system"
+          effect: "NoSchedule"
+
+      containers:
+        - name: ${CONTAINER_NAME}
+          image: ${IMAGE_URI}
+          imagePullPolicy: Always
+          args: ${CONTAINER_ARGS}
+
+          # Resource configuration (no more BestEffort)
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "256Mi"
+            limits:
+              cpu: "1"
+              memory: "512Mi"
+
+          # JVM container-aware memory tuning
+          env:
+            - name: JAVA_TOOL_OPTIONS
+              value: >
+                -XX:+UseContainerSupport
+                -XX:MaxRAMPercentage=50
+                -XX:InitialRAMPercentage=25
+                -Xss256k
+
+          ports:
+            - containerPort: ${CONTAINER_PORT}
+              name: http
+            - containerPort: ${MGMT_PORT}
+              name: management
+
+          envFrom:
+            - configMapRef:
+                name: ${SERVICE_NAME}-env
+                optional: true
+            - secretRef:
+                name: ${SERVICE_NAME}-secrets
+                optional: true
+
+          volumeMounts:
+            - name: app-config
+              mountPath: /etc/app-config
+              readOnly: true
+
+          readinessProbe:
+            httpGet:
+              path: ${HEALTHCHECK_PATH}
+              port: ${MGMT_PORT}
+            initialDelaySeconds: 20
+            timeoutSeconds: 2
+            periodSeconds: 10
+            failureThreshold: 12
+
+          livenessProbe:
+            httpGet:
+              path: ${HEALTHCHECK_PATH}
+              port: ${MGMT_PORT}
+            initialDelaySeconds: 60
+            timeoutSeconds: 2
+            periodSeconds: 30
+            failureThreshold: 6
+
+      volumes:
+        - name: app-config
+          configMap:
+            name: ${SERVICE_NAME}-app-config
+            optional: true
